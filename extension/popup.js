@@ -5,7 +5,8 @@ async function send(message) {
   return result;
 }
 async function active() {
-  const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+  const target=new URLSearchParams(location.search).get('tabId');
+  const tab=target && /^\d+$/.test(target) ? await chrome.tabs.get(Number(target)) : (await chrome.tabs.query({active:true,currentWindow:true}))[0];
   if (!tab?.url?.startsWith('https://akademi.mlpcare.com/')) throw new Error('Önce akademi.mlpcare.com eğitim sayfasını açın.');
   return tab;
 }

@@ -23,7 +23,7 @@
   }
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (m.type === 'ping') {
-      reply({version: chrome.runtime.getManifest().version, ready: typeof window.educationAutoTick === 'function' && Boolean(globalThis.educationHelpers)});
+      reply({observation:window.educationAutoObserve?.(),version: chrome.runtime.getManifest().version, ready: typeof window.educationAutoTick === 'function' && Boolean(globalThis.educationHelpers)});
       return;
     }
     if (m.type === 'cancelPick') { cleanup(); return; }

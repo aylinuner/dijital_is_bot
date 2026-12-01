@@ -3,11 +3,11 @@ import {activityId} from './exclusions.js';
 const {sortByDuration,isExamText}=globalThis.educationHelpers;
 export function startAuto(root, home, now) {
   const current=/\/activity\/\d+(?:[/?#]|$)/.test(home);
-  return {mode:'auto',scope:current?'current':'catalog',running:true,root,tabs:[root],home,phase:current?'module':'catalog',modules:current?[{key:home,url:home,label:'Açık eğitim',catalogUrl:home}]:[],moduleIndex:0,
+  return {mode:'auto',runId:now,scope:current?'current':'catalog',running:true,root,tabs:[root],home,phase:current?'module':'catalog',modules:current?[{key:home,url:home,label:'Açık eğitim',catalogUrl:home}]:[],moduleIndex:0,
     lessons:[],lessonIndex:0,results:[],changed:now,gate:now,status:'Başlamadıklarım taranıyor…'};
 }
 function resetPlayer(s, now) {
-  s.owner=null;s.signature=null;s.clicked=false;s.completeAt=null;s.retries=0;s.launchAttempts=0;s.lastSeekTarget=null;s.videoSource=null;s.fastRateTried=false;s.quizActive=false;s.quizSubmitted=false;s.quizActions=0;s.quizLast=null;s.changed=now;s.gate=now+2000;
+  s.owner=null;s.signature=null;s.clicked=false;s.completeAt=null;s.retries=0;s.launchAttempts=0;s.lastSeekTarget=null;s.videoSource=null;s.videoNexts=0;s.videoTime=-1;s.storyAudioTime=-1;s.storyProgress=-1;s.advanceAttempts=0;s.fastRateTried=false;s.quizActive=false;s.quizSubmitted=false;s.quizActions=0;s.quizLast=null;s.changed=now;s.gate=now+2000;
 }
 function finish(s, outcome, reason, now) {
   s.results.push({module:s.modules[s.moduleIndex]?.label,lesson:s.lessons[s.lessonIndex]?.label || '(içerik algılanamadı)',outcome,reason});
@@ -15,16 +15,17 @@ function finish(s, outcome, reason, now) {
   s.phase='return';s.changed=now;s.gate=now+3000;s.owner=null;s.returnNavigated=false;
   s.status=`${outcome === 'done' ? 'Tamamlanma görüldü' : 'Atlandı'}: ${reason}`;
 }
-// Exams/tests are no longer excluded: every quiz lesson is answered randomly, advanced and submitted.
+// User requested random answers and submission; only platform completion counts as success.
 const isQuiz=lesson=>Boolean(lesson && (lesson.preTest || lesson.exam || isExamText(lesson.label)));
 // Returns undefined when no quiz is visible.
 function quizStep(s,o,now) {
-  const visibleQuiz=o.quizStart||o.quizQuestion||(s.quizActive&&(o.quizConfirm||o.quizSubmit));
+  if(o.quizSaved) {
+    s.phase='return';s.owner=null;s.changed=now;s.gate=now+3000;s.returnNavigated=false;
+    s.status='Sınav gönderildi; platformdaki tamamlanma kaydı kontrol ediliyor.';
+    return null;
+  }
+  const visibleQuiz=o.quizStart||o.quizQuestion||o.anzeraQuestion||(s.quizActive&&(o.quizConfirm||o.quizSubmit));
   if(!visibleQuiz) {
-    if(s.quizSubmitted && now-s.quizLast>=4000) {
-      finish(s,'done','Sınav/test rastgele cevaplanıp gönderildi; sonuç platformda kontrol edilmeli.',now);
-      return o.close?{type:'close'}:null;
-    }
     return undefined;
   }
   if(now<s.gate)return null;
@@ -65,6 +66,10 @@ export function autoStep(s,o,now) {
     if (s.phase==='playing' && s.retries<2) {
       s.retries++;s.clicked=false;s.changed=now;s.status=`İlerleme yeniden deneniyor (${s.retries}/2)…`;
     } else {
+      if(s.videoOnly) {
+        s.running=false;s.status='Oynatıcıdan ilerleme alınamadı. Eğitim tamamlanmadığı için sekme açık bırakıldı.';
+        return null;
+      }
       finish(s,'skipped','90 saniye ilerleme alınamadı; tamamlandı sayılmadı.',now);
       return {type:'navigate',url:s.modules[s.moduleIndex].url || s.home};
     }
@@ -120,9 +125,12 @@ export function autoStep(s,o,now) {
       s.phase='moduleNext';return null;
     }
     s.attempts[lesson.key]=tries+1;
+    const adopt=s.adoptLessonKey===lesson.key;
+    if(adopt)s.adoptLessonKey=null;
     s.phase='opening';resetPlayer(s,now);s.status=`Açılıyor: ${lesson.label}`;
     s.openedAt=now;// Only "min. X dk" lessons must stay open; plain durations close as soon as 100% is seen.
     s.minUntil=now+(lesson.minRule&&Number.isFinite(lesson.minutes)?lesson.minutes*60000+MIN_TIME_MARGIN:0);
+    if(adopt){s.launchAttempts=3;s.status='Açık eğitim oynatıcısına bağlandı.';return null;}
     return {type:'lesson',key:lesson.key};
   }
   if (['opening','playing'].includes(s.phase)) {
@@ -133,8 +141,11 @@ export function autoStep(s,o,now) {
       // The platform's own warning means a minimum-time rule applies, whatever the label says.
       s.minUntil=s.openedAt+o.remainingMinutes*60000+MIN_TIME_MARGIN;
     if(root && o.selectedLessonKey && o.selectedLessonKey!==s.lessons[s.lessonIndex]?.key)return null;
+    if(s.videoOnly && (quizOpen || o.exam || o.quizQuestion || o.anzeraQuestion || o.interaction || o.storyQuestion)) {
+      s.running=false;s.status='Video akışı durdu: soru veya etkileşim kullanıcı incelemesi gerektiriyor.';return null;
+    }
     // Also covers quizzes that appear inside ordinary content.
-    if((quizOpen || o.exam || s.quizActive) && (!s.owner || s.owner===o.owner)) {
+    if((quizOpen || o.exam || o.anzeraQuestion || s.quizActive) && (!s.owner || s.owner===o.owner)) {
       const quiz=quizStep(s,o,now);
       if(quiz!==undefined)return quiz;
     }
@@ -144,27 +155,57 @@ export function autoStep(s,o,now) {
       else if (root && (o.launch || o.play) && s.launchAttempts<3) {s.launchAttempts++;s.gate=now+10000;return {type:o.launch?'launch':'play'};}
     }
     if (s.phase==='playing' && o.owner===s.owner) {
-      if (o.video && (!o.player || !o.ended)) {
+      if(o.storyline && !o.storyReady) {s.status='Oynatıcı açıldı ancak slayt içeriği henüz yüklenmedi.';return null;}
+      // After a video ends Storyline's button turns back into "Oynat"; pressing it would replay the video.
+      if(o.storyAudioPlaying) {s.changed=now;s.storyAudioTime=o.storyAudioTime;}
+      if(Number.isFinite(o.storyProgress)&&o.storyProgress!==s.storyProgress) {s.changed=now;s.storyProgress=o.storyProgress;}
+      if(o.storyComplete && !(o.video&&!o.ended) && !o.storyAudioPlaying) {
+        if(waitMinimum(s,now))return null;
+        s.completeAt??=now;
+        if(now-s.completeAt<2000)return null;
+        finish(s,'done','Oynatıcının son Tebrikler slaytı ve zaman çizelgesi tamamlandı.',now);return o.close?{type:'close'}:null;
+      }
+      if(o.storyPlay && o.storyProgress!==100 && !(o.video && o.ended)) {s.gate=now+2500;return {type:'storyPlay'};}
+      if(o.anzera && o.launch) {s.changed=now;s.gate=now+2600;return {type:'launch'};}
+      if (o.video) {
+        if(s.videoSource!==o.videoSource){s.videoSource=o.videoSource;s.videoTime=-1;s.clicked=false;s.completeAt=null;s.videoNexts=0;}
         if (o.time > (s.videoTime ?? -1)+0.25) {s.changed=now;s.retries=0;}
         s.videoTime=o.time;
-        s.status=`Video: ${s.lessons[s.lessonIndex].label} (${Math.floor(o.time)} sn)`;
-        if (o.ended && waitMinimum(s,now)) return null;
-        if (o.ended) {
+        if (!o.ended) {
+          s.status=`Video: ${s.lessons[s.lessonIndex].label} (${Math.floor(o.time)} sn)`;
+          if (o.paused) {s.gate=now+5000;return {type:'videoPlay'};}
+          // Wait for the real ended event; never seek or change the playback rate.
+          return null;
+        }
+        // Video ended: press "ileri" right away. A finished slide player (100%) closes instead.
+        // The player may ignore the first press (e.g. while showing a "sonraki sayfaya ilerleyebilirsiniz" layer),
+        // so presses repeat every 5 s while the page stays the same; slide players repeat in the player branch below.
+        const nextReady=o.next && !o.detail && !o.storyAudioPlaying && (!Number.isFinite(o.storyProgress)||o.storyProgress===100) && !(o.player && o.percent===100);
+        if (nextReady && (!s.videoNexts || (!o.player && s.videoNexts<3 && now-s.videoNextAt>=5000))) {
+          s.videoNexts=(s.videoNexts||0)+1;s.videoNextAt=now;s.clicked=true;s.clickedAt=now;s.signature=o.counter+'|'+(o.nextKey||'');s.seen=now;
+          s.changed=now;s.gate=now+2000;s.status=`Video bitti, ileri (${s.videoNexts}): ${s.lessons[s.lessonIndex].label}`;
+          return {type:'next'};
+        }
+        if (!o.player) {
+          if (nextReady) {
+            if(s.videoNexts>=3){s.running=false;s.status='İleri düğmesi 3 denemede sonraki videoyu açmadı; eğitim tamamlandı sayılmadı.';}
+            return null;
+          }
+          if (waitMinimum(s,now)) return null;
           finish(s,'done','Videonun ended durumu görüldü; sunucu kaydı ayrıca kontrol edilmeli.',now);
           return o.close ? {type:'close'} : null;
         }
-        if(s.videoSource!==o.videoSource){s.videoSource=o.videoSource;s.lastSeekTarget=null;s.fastRateTried=false;}
-        if(o.fastRate && !s.fastRateTried){s.fastRateTried=true;return {type:'videoRate'};}
-        if (o.paused) {s.gate=now+5000;return {type:'videoPlay'};}
-        if(!o.seeking && Number.isFinite(o.seekTarget) && o.seekTarget>o.time+1 &&
-           (s.lastSeekTarget==null || o.seekTarget>s.lastSeekTarget+0.5)) {
-          s.lastSeekTarget=o.seekTarget;s.gate=now+2000;
-          return {type:'videoSeek',target:o.seekTarget};
-        }
-        return null;
       }
       if (o.player) {
-        if (s.signature!==o.counter) {s.signature=o.counter;s.seen=now;s.changed=now;s.clicked=false;s.retries=0;s.completeAt=null;}
+        if(o.storyAudioPlaying || (Number.isFinite(o.storyProgress)&&o.storyProgress<100))return null;
+        // All explanation cards must be visited even if Next unlocks early.
+        if(o.detail) {
+          s.changed=now;s.gate=now+4000;
+          s.status=`Açıklama ${o.detailIndex||''}/${o.detailCount||''}: ${o.detailLabel||'Slayttaki kutu açılıyor.'}`;
+          return {type:'detail'};
+        }
+        const signature=o.counter+'|'+(o.nextKey||'');
+        if (s.signature!==signature) {s.signature=signature;s.advanceAttempts=0;s.seen=now;s.changed=now;s.clicked=false;s.retries=0;s.completeAt=null;}
         s.status=`${s.lessons[s.lessonIndex].label}: ${o.counter} — %${o.percent ?? '?'}`;
         if (o.percent===100) {
           s.completeAt ??= now;
@@ -173,7 +214,11 @@ export function autoStep(s,o,now) {
           return null;
         }
         s.completeAt=null;
-        if (now-s.seen>=2000 && o.next && !s.clicked) {s.clicked=true;return {type:'next'};}
+        // Re-press every 5 s if the slide did not change (first press may be ignored).
+        if (now-s.seen>=2000 && o.next && (!s.clicked || now-s.clickedAt>=5000)) {
+          if(s.advanceAttempts>=3){s.running=false;s.status='Sağ alt ileri düğmesi 3 denemede slaytı değiştirmedi.';return null;}
+          s.advanceAttempts=(s.advanceAttempts||0)+1;s.clicked=true;s.clickedAt=now;s.changed=now;return {type:'next'};
+        }
       }
     }
   }

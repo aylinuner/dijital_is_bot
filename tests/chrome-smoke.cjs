@@ -46,7 +46,7 @@ await sleep(1000);
 const {startAuto}=await import(require('node:url').pathToFileURL(path.join(dir,'auto-engine.js')).href);
 const setup=await send('Runtime.evaluate',{expression:'(async()=>{const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true}); const ping=await chrome.tabs.sendMessage(tab.id,{type:"ping"},{frameId:0}); if(!ping.ready)throw Error("Content script missing"); await chrome.storage.session.set({state:startAuto(tab.id,"https://akademi.mlpcare.com/mlpcareakademi/eep/main/courses?activeTab=notStarted",Date.now())}); return ping;})()'.replace('startAuto(', '('+startAuto.toString()+')('),awaitPromise:true,returnByValue:true},workerSession);
 if(setup.exceptionDetails)throw Error(JSON.stringify(setup.exceptionDetails));
-console.log('Content script handshake:',JSON.stringify(setup.result.value));
+console.log('Content script handshake:',setup.result.value.version,setup.result.value.ready);
 let observed;
 for(let attempt=0;attempt<50;attempt++){
  await sleep(400);
@@ -59,7 +59,7 @@ console.log('Catalog fixture:',JSON.stringify(observed),'phase:',stateResult.res
 if(observed.module!=='24'||observed.lesson!=='Uzun içerik'||observed.launched!=='yes')throw Error('Catalog workflow failed: '+JSON.stringify(stateResult.result.value));
 if(errors.length)throw Error('Runtime errors: '+JSON.stringify(errors));
 console.log('PASS: inner scroller, linkless/background-image cards, shortest module, first lesson in page order and launch.');
-for(let attempt=0;attempt<25 && observed.resumed!=='yes';attempt++){await sleep(400);observed=(await send('Runtime.evaluate',{expression:'({...document.body.dataset})',returnByValue:true},pageSession)).result.value;}
+for(let attempt=0;attempt<45 && observed.resumed!=='yes';attempt++){await sleep(400);observed=(await send('Runtime.evaluate',{expression:'({...document.body.dataset})',returnByValue:true},pageSession)).result.value;}
 if(observed.resumed!=='yes')throw Error('Resume control (div + icon text) was not clicked: '+JSON.stringify(observed));
 console.log('PASS: "Kaldığın Yerden Devam Et" div with icon text is clicked.');
 await send('Runtime.evaluate',{expression:'document.body.dataset.lesson="";document.body.dataset.launched="";',returnByValue:true},pageSession);
@@ -87,5 +87,30 @@ for(let attempt=0;attempt<25;attempt++){
 if(exclusionState.excludedModules?.length||!exclusionState.state.running||observed.launched!=='yes')throw Error('Exam text should not exclude: '+JSON.stringify({exclusionState,observed}));
 console.log('PASS: exam text no longer excludes the module; content still launches.');
 
+
+// Verify actual Storyline selectors with browser layout and native range controls.
+await send('Runtime.evaluate',{expression:'chrome.storage.session.set({state:{running:false}})',awaitPromise:true},workerSession);
+const storyFixture='<main class="slide-container"><div class="slide" data-id="slide-7"><p>Açıklamaları görmek için butonlara tıklayınız.</p><div class="slide-object-stategroup cursor-hover" data-model-id="detail-1">Aydınlatma</div></div></main><div class="cs-listitem cs-selected" data-slide-title="2. Düzen"></div><button id="play-pause" aria-label="Oynat">Play</button><button id="next" aria-disabled="true">&gt;</button><div id="seek"><input type="range" aria-valuetext="100%"></div>';
+await send('Runtime.evaluate',{expression:'document.body.innerHTML='+JSON.stringify(storyFixture)},pageSession);
+await send('Runtime.evaluate',{expression:fs.readFileSync(path.join(dir,'storyline.js'),'utf8')},pageSession);
+const storyCheck=await send('Runtime.evaluate',{expression:`(()=>{
+ const visible=e=>!!e&&!!e.getClientRects().length;
+ const enabled=e=>visible(e)&&e.getAttribute('aria-disabled')!=='true';
+ const read=()=>educationStoryline.inspect(document,visible,enabled);
+ let o=read();if(o.key!=='slide-7'||o.details.length!==1||o.complete||o.progress!==100)throw Error('Storyline slide detection');
+ const slide=document.querySelector('.slide');
+ slide.insertAdjacentHTML('beforeend','<div class="slide-object-stategroup cursor-hover" data-model-id="third" style="position:absolute;top:160px;left:100px">Üçüncü</div><div class="slide-object-stategroup cursor-hover" data-model-id="second" style="position:absolute;top:100px;left:200px">İkinci</div>');
+ const first=slide.querySelector('[data-model-id="detail-1"]');first.style.cssText='position:absolute;top:100px;left:100px';
+ if(read().details.map(e=>e.getAttribute('data-model-id')).join(',')!=='detail-1,second,third')throw Error('Explanation cards must follow visual row order');
+ document.querySelector('[data-slide-title]').setAttribute('data-slide-title','Tebrikler!');
+ if(!read().complete)throw Error('Final slide completion');
+ document.querySelector('#seek input').setAttribute('aria-valuetext','50%');
+ if(read().complete)throw Error('Premature completion');
+ document.querySelector('[data-slide-title]').setAttribute('data-slide-title','Soru 1');
+ if(!read().question||read().details.length)throw Error('Question must not be treated as detail buttons');
+ return 'PASS: Storyline timeline, detail controls, final slide and question detection';
+})()`,returnByValue:true},pageSession);
+if(storyCheck.exceptionDetails)throw Error(JSON.stringify(storyCheck.exceptionDetails));
+console.log(storyCheck.result.value);
 await send('Browser.close');
 }catch(e){console.error(e.message);process.exitCode=1;}finally{if(ws)ws.close();chrome.kill();setTimeout(()=>{fs.rmSync(profile,{recursive:true,force:true});},500);}})();

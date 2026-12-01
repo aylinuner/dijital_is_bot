@@ -6,6 +6,24 @@ const module={key:'m1',label:'Modül',url:'https://akademi.mlpcare.com/mlpcareak
 const lesson={key:'l1',label:'İçerik'};
 function playing(){return {...startAuto(1,home,0),phase:'playing',modules:[module],lessons:[lesson,{key:'l2',label:'İkinci'}],owner:'1:0',signature:null,retries:0};}
 const slide={root:true,owner:'1:0',url:module.url,player:true,counter:'1 / 10',percent:10,next:true};
+test('Storyline boş içerikte ilerlemez; yüklü slaytta oynatma ve iki saniye kuralını korur',()=>{
+ const s=playing();
+ const o={...slide,storyline:true,storyReady:false,percent:null};
+ assert.equal(autoStep(s,o,100),null);
+ assert.equal(s.results.length,0);
+ assert.deepEqual(autoStep(s,{...o,storyReady:true,storyPlay:true},200),{type:'storyPlay'});
+ assert.equal(autoStep(s,{...o,storyReady:true},2700),null);
+ assert.deepEqual(autoStep(s,{...o,storyReady:true},4700),{type:'next'});
+});
+test('Anzera iframe başlatılır, video bitişi tüm eğitimi tamamlamaz ve soruda rastgele seçim ister',()=>{
+ const s=playing(),o={...slide,root:false,anzera:true,percent:null};
+ assert.deepEqual(autoStep(s,{...o,launch:true},100),{type:'launch'});
+ assert.deepEqual(autoStep(s,{...o,video:true,ended:true},2700),{type:'next'});
+ assert.equal(autoStep(s,{...o,video:true,ended:true},4700),null);
+ assert.equal(s.results.length,0);
+ assert.deepEqual(autoStep(s,{...o,anzeraQuestion:true,exam:true,quizQuestion:true,quizUnanswered:true},5000),{type:'quizAnswer'});
+ assert.equal(s.running,true);
+});
 test('katalog sırası korunur ve modül içeriği seçilir',()=>{
  const s=startAuto(1,home,0);
  autoStep(s,{root:true,url:home,modules:[module],scanDone:false},0);
@@ -32,15 +50,43 @@ test('video oynatılır, ilerleyen uzun video zaman aşımına uğramaz',()=>{
  assert.equal(s.results[0].outcome,'done');assert.equal(s.phase,'return');
 });
 test('slayt içindeki video bitince eğitim tamamlandı sayılmaz',()=>{
- const s=playing();autoStep(s,{...slide,video:true,ended:true,time:120},100);
+ const s=playing();
+ assert.deepEqual(autoStep(s,{...slide,video:true,ended:true,time:120},100),{type:'next'});
  assert.equal(s.results.length,0);
- assert.deepEqual(autoStep(s,{...slide,video:true,ended:true,time:120},2200),{type:'next'});
+ assert.equal(autoStep(s,{...slide,video:true,ended:true,time:120},2200),null);
+});
+test('Storyline videosu bitince Oynat yerine sağ alttaki ileriye basar (başa sarmaz)',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,percent:null,storyPlay:true,video:true,videoSource:'v1',time:60,ended:true};
+ assert.deepEqual(autoStep(s,o,100),{type:'next'});
+ assert.equal(autoStep(s,o,2200),null);
+ assert.deepEqual(autoStep(s,{...o,videoSource:'v2',ended:false,time:0,paused:true},4400),{type:'storyPlay'});
+});
+test('video bitince ileri tuşuna bir kez basar; yeni video gelirse tekrar basar',()=>{
+ const s=playing(),v={root:true,owner:'1:0',video:true,videoSource:'a',time:5,next:true};
+ assert.equal(autoStep(s,v,100),null);
+ assert.deepEqual(autoStep(s,{...v,ended:true,time:60},200),{type:'next'});
+ assert.equal(s.results.length,0);
+ autoStep(s,{...v,videoSource:'b',time:1},2300);
+ assert.deepEqual(autoStep(s,{...v,videoSource:'b',ended:true,time:60},4400),{type:'next'});
+ assert.equal(autoStep(s,{...v,videoSource:'b',ended:true,time:60},6500),null);
+ assert.deepEqual(autoStep(s,{...v,videoSource:'b',ended:true,time:60},9400),{type:'next'});
+ assert.deepEqual(autoStep(s,{...v,videoSource:'b',ended:true,time:60},14400),{type:'next'});
+ autoStep(s,{...v,videoSource:'b',ended:true,time:60,close:true},19400);
+ assert.equal(s.results.length,0);assert.equal(s.running,false);
+});
+test('Storyline video sonrası katmanda ilk ileri yutulursa 5 sn sonra tekrar basar',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,percent:null,storyPlay:true,video:true,videoSource:'v3',time:60,ended:true};
+ assert.deepEqual(autoStep(s,o,100),{type:'next'});
+ assert.equal(autoStep(s,o,2200),null);
+ assert.equal(autoStep(s,o,4000),null);
+ assert.deepEqual(autoStep(s,o,5100),{type:'next'});
+ assert.equal(s.results.length,0);
 });
 test('iki yeniden deneme sonra atlar; atlanan eğitim tamamlandı sayılmaz',()=>{
- const s=playing();autoStep(s,slide,0);autoStep(s,slide,2000);
- autoStep(s,slide,90001);assert.equal(s.retries,1);
- autoStep(s,slide,180002);assert.equal(s.retries,2);
- assert.equal(autoStep(s,slide,270003).type,'navigate');
+ const s=playing(),locked={...slide,next:false};autoStep(s,locked,0);
+ autoStep(s,locked,90001);assert.equal(s.retries,1);
+ autoStep(s,locked,180002);assert.equal(s.retries,2);
+ assert.equal(autoStep(s,locked,270003).type,'navigate');
  assert.equal(s.results[0].outcome,'skipped');
 });
 test('%100 kararlı olduktan sonra kapatır, dönüşte sonraki içeriği seçer',()=>{
@@ -137,35 +183,26 @@ test('video bitişini liste işaretinden de doğrular',()=>{
  assert.equal(autoStep(s,{root:true,completedLessonKeys:['l1'],selectedLessonKey:'next'},100),null);
  assert.equal(s.results[0].outcome,'done');assert.equal(s.phase,'return');
 });
-test('oyuncunun sunduğu hız bir kaynakta bir kez seçilir',()=>{
+test('oyuncu hız seçeneği sunsa bile normal hız ve gerçek bitiş beklenir',()=>{
  const s=playing();const v={...slide,player:false,video:true,time:5,fastRate:true,videoSource:'one',seekTarget:null};
- assert.deepEqual(autoStep(s,v,1),{type:'videoRate'});
+ assert.equal(autoStep(s,{...v,seekTarget:100},1),null);
  assert.equal(autoStep(s,v,2),null);
 });
-test('ön test modülü dışlamaz; rastgele cevaplar, ilerler ve gönderir',()=>{
- const pre={key:'pre',label:'Ön Test',preTest:true};
- const s={...startAuto(1,module.url,0),lessons:[pre,lesson]};
- assert.deepEqual(autoStep(s,{root:true,url:module.url,lessons:[pre,lesson]},0),{type:'lesson',key:'pre'});
- const q={root:false,owner:'2:0',examText:true,exam:true};
+for(const label of ['Ön Test','Son Test']) test(label+' rastgele işaretlenir, gönderilir ve platform kaydı beklenir',()=>{
+ const l={key:'quiz',label,exam:true};
+ const s={...startAuto(1,module.url,0),lessons:[l]};
+ autoStep(s,{root:true,url:module.url,lessons:[l]},0);
+ const q={root:false,owner:'2:0',exam:true};
  assert.deepEqual(autoStep(s,{...q,quizStart:true},3000),{type:'quizStart'});
  assert.deepEqual(autoStep(s,{...q,quizQuestion:true,quizUnanswered:true,quizNext:true},5000),{type:'quizAnswer'});
  assert.deepEqual(autoStep(s,{...q,quizQuestion:true,quizNext:true},7000),{type:'quizNext'});
  assert.deepEqual(autoStep(s,{...q,quizQuestion:true,quizSubmit:true},9000),{type:'quizSubmit'});
+ assert.equal(s.running,true);
+ assert.equal(s.results.length,0);
  assert.deepEqual(autoStep(s,{...q,quizConfirm:true},11000),{type:'quizConfirm'});
- assert.equal(s.excludedModules,undefined);
- assert.equal(autoStep(s,{root:false,owner:'2:0'},13000),null);
- assert.deepEqual(autoStep(s,{root:false,owner:'2:0',close:true},15000),{type:'close'});
- assert.equal(s.results[0].outcome,'done');assert.equal(s.phase,'return');
-});
-test('son test de rastgele cevaplanır',()=>{
- const post={key:'post',label:'Son Test',exam:true};
- const s={...startAuto(1,module.url,0),lessons:[post]};
- assert.deepEqual(autoStep(s,{root:true,url:module.url,lessons:[post]},0),{type:'lesson',key:'post'});
- assert.deepEqual(autoStep(s,{root:false,owner:'2:0',examText:true,quizQuestion:true,quizUnanswered:true},3000),{type:'quizAnswer'});
- assert.deepEqual(autoStep(s,{root:false,owner:'2:0',quizQuestion:true,quizSubmit:true},5000),{type:'quizSubmit'});
- assert.equal(autoStep(s,{root:false,owner:'2:0'},7000),null);
- assert.equal(autoStep(s,{root:false,owner:'2:0'},9000),null);
- assert.equal(s.results[0].outcome,'done');
+ assert.equal(autoStep(s,{...q,quizSaved:true},13000),null);
+ assert.equal(s.phase,'return');
+ assert.equal(s.results.length,0);
 });
 test('minimum süre dolmadan %100 olsa bile oyuncuyu kapatmaz',()=>{
  const l={key:'l1',label:'1.1 İSG',minutes:9,minRule:true};
@@ -200,4 +237,102 @@ test('min. kuralı olmayan içerik %100 görülünce kapanır ve sıradakine ge�
  autoStep(s,{root:true,url:module.url},9000);
  autoStep(s,{root:true,url:module.url,lessons:[{...a,completed:true},b]},13000);
  assert.deepEqual(autoStep(s,{root:true,url:module.url,lessons:[{...a,completed:true},b]},16000),{type:'lesson',key:'b'});
+});
+
+test('slayt yüzde 100 ve ileri açık olsa bile video bitmeden ilerlemez',()=>{
+ const s=playing(),v={...slide,percent:100,video:true,videoSource:'a',time:5,ended:false,next:true,close:true,seekTarget:99};
+ assert.equal(autoStep(s,v,100),null);
+ assert.equal(autoStep(s,{...v,time:20},5000),null);
+ assert.equal(s.results.length,0);
+ autoStep(s,{...v,ended:true,time:60},6000);
+ assert.deepEqual(autoStep(s,{...v,ended:true,time:60},8000),{type:'close'});
+});
+test('yeni video düşük süreden başlasa da ilerleme zaman aşımını yeniler',()=>{
+ const s=playing();
+ autoStep(s,{...slide,video:true,videoSource:'a',time:600},1000);
+ autoStep(s,{...slide,video:true,videoSource:'b',time:1},80000);
+ assert.equal(s.changed,80000);
+ assert.equal(s.videoTime,1);
+ assert.equal(s.results.length,0);
+});
+test('aynı başlıklı yeni ileri düğmesi bir kez kullanılabilir',()=>{
+ const s=playing();autoStep(s,{...slide,nextKey:'a'},100);
+ assert.deepEqual(autoStep(s,{...slide,nextKey:'a'},2100),{type:'next'});
+ autoStep(s,{...slide,nextKey:'b'},2200);
+ assert.deepEqual(autoStep(s,{...slide,nextKey:'b'},4200),{type:'next'});
+ assert.equal(autoStep(s,{...slide,nextKey:'b'},6200),null);
+});
+test('video modu etkileşimde rastgele yanıt vermeden durur',()=>{
+ const s={...playing(),videoOnly:true};
+ assert.equal(autoStep(s,{...slide,quizQuestion:true,quizUnanswered:true},100),null);
+ assert.equal(s.running,false);
+ assert.equal(s.results.length,0);
+});
+
+test('sesli slayt yüzde 100 olsa da oynayan anlatım bitmeden ileriye basmaz',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,storyProgress:100,storyPlay:true,storyAudioPlaying:true};
+ assert.equal(autoStep(s,o,100),null);
+ assert.equal(autoStep(s,{...o,storyAudioTime:100},100000),null);
+ assert.equal(s.changed,100000);
+ autoStep(s,{...o,storyAudioPlaying:false},100001);
+ assert.deepEqual(autoStep(s,{...o,storyAudioPlaying:false},102001),{type:'next'});
+});
+test('slayt zaman çizelgesi bitmeden etkin ileri düğmesine basmaz',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,storyProgress:40};
+ assert.equal(autoStep(s,o,100),null);
+ assert.equal(autoStep(s,{...o,storyProgress:90},10000),null);
+ autoStep(s,{...o,storyProgress:100},20000);
+ assert.deepEqual(autoStep(s,{...o,storyProgress:100},22000),{type:'next'});
+});
+test('açıklama düğmesi ancak anlatım bittikten sonra açılır',()=>{
+ const s=playing(),o={...slide,next:false,storyline:true,storyReady:true,storyProgress:100,detail:true};
+ assert.equal(autoStep(s,{...o,storyAudioPlaying:true},100),null);
+ assert.deepEqual(autoStep(s,{...o,storyAudioPlaying:false},200),{type:'detail'});
+ assert.equal(autoStep(s,o,1000),null);
+});
+test('son Tebrikler ekranı minimum süre dolunca dönüşe geçer',()=>{
+ const s={...playing(),minUntil:20000},o={...slide,storyline:true,storyReady:true,storyProgress:100,storyComplete:true,storyPlay:true,next:false,percent:null};
+ assert.equal(autoStep(s,o,100),null);assert.equal(s.results.length,0);
+ assert.equal(autoStep(s,o,20000),null);
+ assert.equal(autoStep(s,o,22000),null);
+ assert.equal(s.phase,'return');assert.equal(s.results[0].outcome,'done');
+});
+test('açık oynatıcı benimsenirse yeniden Başla veya içerik tıklaması yapılmaz',()=>{
+ const s={...startAuto(1,module.url,0),adoptLessonKey:'l1'};
+ assert.equal(autoStep(s,{root:true,url:module.url,lessons:[lesson]},0),null);
+ assert.equal(autoStep(s,{root:true,url:module.url,launch:true},3000),null);
+ autoStep(s,{...slide,root:false,owner:'2:4'},4000);
+ assert.equal(s.phase,'playing');assert.equal(s.owner,'2:4');
+});
+test('aynı slaytta ileri sınırlı sayıda denenir; bitmiş sayılmaz',()=>{
+ const s=playing();autoStep(s,slide,0);
+ for(const t of [2000,7000,12000])assert.deepEqual(autoStep(s,slide,t),{type:'next'});
+ assert.equal(autoStep(s,slide,17000),null);assert.equal(s.running,false);assert.equal(s.results.length,0);
+});
+
+test('video modunda takılan oynatıcı kapatılıp sonraki eğitime atlanmaz',()=>{
+ const s={...playing(),videoOnly:true,retries:2,changed:0};
+ assert.equal(autoStep(s,{...slide,next:false},100000),null);
+ assert.equal(s.running,false);assert.equal(s.phase,'playing');assert.equal(s.results.length,0);
+});
+
+test('video bitse de devam eden Storyline anlatımı ileri tıklamasını engeller',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,video:true,videoSource:'a',time:60,ended:true,storyProgress:100,storyAudioPlaying:true};
+ assert.equal(autoStep(s,o,100),null);assert.equal(s.results.length,0);
+ assert.deepEqual(autoStep(s,{...o,storyAudioPlaying:false},3000),{type:'next'});
+});
+
+test('ileri erken açılsa bile kalan açıklama kutuları atlanmaz',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,storyProgress:100,detail:true,detailLabel:'Yangınla Mücadele',detailIndex:2,detailCount:17,next:true};
+ assert.deepEqual(autoStep(s,o,100),{type:'detail'});
+ assert.match(s.status,/2\/17: Yangınla Mücadele/);
+ assert.equal(autoStep(s,{...o,storyAudioPlaying:true},5000),null);
+ assert.deepEqual(autoStep(s,{...o,detailIndex:3},7000),{type:'detail'});
+ autoStep(s,{...o,detail:false},12000);
+ assert.deepEqual(autoStep(s,{...o,detail:false},14000),{type:'next'});
+});
+test('bitmiş video ve açık ileri düğmesi açıklama kutularını atlatmaz',()=>{
+ const s=playing(),o={...slide,storyline:true,storyReady:true,storyProgress:100,video:true,ended:true,time:20,videoSource:'intro',detail:true,next:true};
+ assert.deepEqual(autoStep(s,o,100),{type:'detail'});
+ assert.equal(s.results.length,0);
 });

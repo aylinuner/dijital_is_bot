@@ -20,12 +20,12 @@ test('yüklenmiş ve sarılabilir ortak aralığı aşmaz',()=>{
  assert.equal(seekTarget(5,120,[[0,120]],[]),null);
  assert.equal(seekTarget(5,Infinity,[[0,120]],[[0,120]]),null);
 });
-test('motor aynı hedefe tekrar sarmaz; yeni yüklenen bölüme ilerler',()=>{
+test('motor yüklü aralık büyüse de ileri sarmaz',()=>{
  const s={...startAuto(1,'home',0),phase:'playing',owner:'1:0',lessons:[{label:'Video'}],modules:[{label:'Modül'}]};
  const o={root:true,owner:'1:0',video:true,time:5,videoSource:'v.mp4',seekTarget:49.5};
- assert.deepEqual(autoStep(s,o,0),{type:'videoSeek',target:49.5});
+ assert.equal(autoStep(s,o,0),null);
  assert.equal(autoStep(s,o,2000),null);
- assert.deepEqual(autoStep(s,{...o,time:50,seekTarget:79.5},4000),{type:'videoSeek',target:79.5});
+ assert.equal(autoStep(s,{...o,time:50,seekTarget:79.5},4000),null);
  assert.equal(autoStep(s,{...o,seeking:true,seekTarget:110},6000),null);
  assert.equal(s.results.length,0);
 });

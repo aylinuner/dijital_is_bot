@@ -2,6 +2,14 @@
 
 JavaScript ile hazırlanmış, Chrome Manifest V3 eklentisi. Yalnızca `https://akademi.mlpcare.com/` üzerinde çalışır. Ek paket veya derleme gerektirmez.
 
+## Güncel akış — 1.3.14
+
+Otomatik mod videoyu normal hızda oynatır; gerçek bitişten sonra sağ alttaki **> / Sonraki** düğmesine basar. Storyline sesli slaytlarında zaman çubuğu ve anlatım beklenir; bitmiş slayt yeniden oynatılmaz. “Açıklamaları görmek için butonlara tıklayınız” yönergeli ekranlarda açıklama düğmeleri soldan sağa, satır satır açılır; anlatım bitmeden sonraki kutuya geçilmez. İleri düğmesi erken açılsa da kalan kutular atlanmaz. Durum alanı kutunun sırasını ve başlığını gösterir. Sınav/soru ekranında video akışı durur.
+
+Son **Tebrikler!** slaytı ve zaman çubuğu tamamlandığında minimum süre varsa beklenir. Yalnızca bu çalışmaya bağlı oynatıcı sekmesi kapatılır, ana eğitim listesi yenilenir ve platformun tamamlandı işaretine göre sıradaki içeriğe geçilir. Başlatırken aynı modüle ait tek bir açık oynatıcı varsa ona bağlanılır; ikinci oynatıcı açılmaz. İleri düğmesi tepki vermezse sınırlı denemeden sonra durur; içerik tamamlandı sayılmaz.
+
+Aşağıdaki eski sürüm notlarındaki ileri sarma, 2× hız ve rastgele sınav cevaplama açıklamaları güncel otomatik video modunu tarif etmez.
+
 ## Kurulum
 
 1. Chrome'da `chrome://extensions` adresini açın.

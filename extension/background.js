@@ -36,7 +36,25 @@ async function handle(m, sender) {
       throw new Error(state.status);
     }
     state = startAuto(m.tabId, tab.url, Date.now());
+    state.videoOnly = m.videoOnly !== false;
     state.excludedModules=excludedModules;
+    if(current && connection.observation?.selectedLessonKey) {
+      const moduleId=url.pathname.match(/\/activity\/(\d+)/)?.[1];
+      const players=(await chrome.tabs.query({url:'https://akademi.mlpcare.com/*'})).filter(t=>{
+        const u=new URL(t.url);
+        return t.id!==tab.id && /\/scorm_player\.aspx$/i.test(u.pathname) && u.searchParams.get('ek')===moduleId;
+      });
+      // Only adopt an unambiguous player for this module; never touch unrelated tabs.
+      if(players.length===1) {
+        state.tabs.push(players[0].id);
+        state.adoptLessonKey=connection.observation.selectedLessonKey;
+        let ping;
+        try {ping=await chrome.tabs.sendMessage(players[0].id,{type:'ping'},{frameId:0});}catch{}
+        if(ping?.version!==chrome.runtime.getManifest().version)await chrome.tabs.reload(players[0].id);
+        await chrome.tabs.update(players[0].id,{active:true});
+        await chrome.windows.update(players[0].windowId,{focused:true});
+      }
+    }
   } else if (m.type === 'autoError') {
     if (!state.running || !state.tabs?.includes(sender.tab?.id)) return {};
     state.running = false;
@@ -60,7 +78,7 @@ async function handle(m, sender) {
     }
     await chrome.storage.session.set({state});
     // Close only child player tabs opened by this run, after completion/skip.
-    if (oldPhase === 'return' && state.phase !== 'return') {
+    if (oldPhase === 'return' && (state.phase !== 'return' || action?.type==='navigate')) {
       for (const id of state.tabs.filter(id => id !== state.root)) await chrome.tabs.remove(id).catch(() => {});
       state.tabs = [state.root];
       await chrome.storage.session.set({state});
